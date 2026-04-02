@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ממיר תמונות פרימיום + Upscale</title>
+    
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js"></script>
+
+    <style>
+        :root {
+            --bg-color: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            --card-bg: #ffffff;
+            --text-primary: #333333;
+            --accent: #ff758c;
+            --success: #28a745;
+        }
+
+        body.dark-mode {
+            --bg-color: #1a1a2e;
+            --card-bg: #16213e;
+            --text-primary: #e9ecef;
+            --accent: #e94560;
+        }
+
+        body {
+            font-family: 'Segoe UI', system-ui, sans-serif;
+            background: var(--bg-color);
+            color: white;
+            margin: 0;
+            padding: 20px;
+            min-height: 100vh;
+            transition: all 0.4s ease;
+        }
+
+        .container { max-width: 900px; margin: 0 auto; }
+
+        .theme-toggle {
+            position: fixed; top: 20px; left: 20px;
+            background: rgba(255,255,255,0.2); border: none;
+            padding: 10px; border-radius: 50%; cursor: pointer; font-size: 20px;
+        }
+
+        .header {
+            background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(12px);
+            padding: 30px; border-radius: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+            margin-bottom: 30px;
+        }
+
+        #dropZone {
+            border: 3px dashed rgba(255,255,255,0.5); border-radius: 15px;
+            padding: 40px; cursor: pointer; transition: all 0.3s ease; margin: 20px 0;
+        }
+
+        #dropZone.dragover { background: rgba(255,255,255,0.2); border-color: var(--accent); }
+
+        .settings-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px; }
+        .setting-group { text-align: right; display: flex; flex-direction: column; }
+        input, select { padding: 10px; border-radius: 8px; border: none; margin-top: 5px; color: #333; }
+
+        .action-btns { display: none; gap: 15px; margin-top: 20px; }
+        .btn { padding: 12px 25px; border-radius: 50px; border: none; cursor: pointer; font-weight: bold; transition: transform 0.2s; flex: 1; }
+        .btn:hover { transform: scale(1.05); }
+        .btn-success { background: var(--success); color: white; }
+        .btn-danger { background: #dc3545; color: white; }
+
+        .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 20px; }
+        .image-card {
+            background: var(--card-bg); color: var(--text-primary);
+            padding: 15px; border-radius: 12px; position: relative;
+            animation: fadeIn 0.5s ease forwards; box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+
+        .image-card img { width: 100%; height: 120px; object-fit: contain; border-radius: 5px; }
+        .delete-card { position: absolute; top: -5px; right: -5px; background: #dc3545; color: white; border: none; border-radius: 50%; cursor: pointer; width: 25px; height: 25px; }
+        .status-badge { font-size: 11px; color: var(--success); font-weight: bold; margin-top: 5px; }
+    </style>
+</head>
+<body id="body">
+
+    <button class="theme-toggle" onclick="toggleTheme()">🌓</button>
+
+    <div class="container">
+        <div class="header">
+            <h1>ממיר תמונות חכם + Upscale</h1>
+            <p>המר ל-PNG, שנה גודל או הגדל רזולוציה בקליק אחד.</p>
+
+            <div id="dropZone" onclick="document.getElementById('fileInput').click()">
+                <span>📁 לחץ כאן או גרור תמונות לכאן</span>
+                <input type="file" id="fileInput" hidden multiple accept="image/*,.heic,.HEIC">
+            </div>
+
+            <div class="settings-bar">
+                <div class="setting-group">
+                    <label>פעולה / גודל:</label>
+                    <select id="sizeSelect">
+                        <option value="original">Original (ללא שינוי גודל)</option>
+                        <option value="medium">Medium (רוחב 1200px)</option>
+                        <option value="small">Small (רוחב 600px)</option>
+                        <option value="upscale2x">🚀 Upscale 2x (הגדלה פי 2)</option>
+                        <option value="upscale4x">💎 Upscale 4x (הגדלה פי 4)</option>
+                    </select>
+                </div>
+                <div class="setting-group">
+                    <label>קידומת לשם הקובץ:</label>
+                    <input type="text" id="prefixInput" placeholder="למשל: עסק-שלי-">
+                </div>
+            </div>
+
+            <div id="loading" style="display:none; color: #ffed4a; margin-bottom: 10px; font-weight: bold;">⏳ מעבד תמונות (Upscale לוקח מעט יותר זמן)...</div>
+
+            <div class="action-btns" id="actionBtns">
+                <button class="btn btn-success" onclick="downloadAll()">⬇️ הורד הכל כ-ZIP</button>
+                <button class="btn btn-danger" onclick="clearAll()">🗑️ נקה הכל</button>
+            </div>
+        </div>
+
+        <div class="gallery" id="gallery"></div>
+    </div>
+
+    <script>
+        let convertedImages = [];
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const gallery = document.getElementById('gallery');
+        const actionBtns = document.getElementById('actionBtns');
+
+        function toggleTheme() { document.body.classList.toggle('dark-mode'); }
+
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            handleFiles(e.dataTransfer.files);
+        });
+
+        fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+
+        async function handleFiles(files) {
+            document.getElementById('loading').style.display = 'block';
+            for (let file of files) {
+                const isHeic = file.name.toLowerCase().endsWith('.heic');
+                if (!file.type.startsWith('image/') && !isHeic) continue;
+
+                try {
+                    let blob = file;
+                    if (isHeic) {
+                        blob = await heic2any({ blob: file, toType: "image/jpeg" });
+                        if (Array.isArray(blob)) blob = blob[0];
+                    }
+                    await processImage(blob, file.name);
+                } catch (e) { console.error(e); }
+            }
+            document.getElementById('loading').style.display = 'none';
+            actionBtns.style.display = convertedImages.length ? 'flex' : 'none';
+        }
+
+        function processImage(blob, originalName) {
+            return new Promise((resolve) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const img = new Image();
+                    img.onload = () => {
+                        const canvas = document.createElement('canvas');
+                        const ctx = canvas.getContext('2d');
+                        
+                        // הגדרות איכות גבוהה להגדלה (Upscaling)
+                        ctx.imageSmoothingEnabled = true;
+                        ctx.imageSmoothingQuality = 'high';
+
+                        const sizeMode = document.getElementById('sizeSelect').value;
+                        let width = img.width;
+                        let height = img.height;
+
+                        // לוגיקת שינוי גודל ו-Upscale
+                        if (sizeMode === 'small' && width > 600) {
+                            height *= (600 / width); width = 600;
+                        } else if (sizeMode === 'medium' && width > 1200) {
+                            height *= (1200 / width); width = 1200;
+                        } else if (sizeMode === 'upscale2x') {
+                            width *= 2; height *= 2;
+                        } else if (sizeMode === 'upscale4x') {
+                            width *= 4; height *= 4;
+                        }
+
+                        canvas.width = width;
+                        canvas.height = height;
+                        
+                        // ציור מחדש עם החלקת פיקסלים
+                        ctx.drawImage(img, 0, 0, width, height);
+
+                        const prefix = document.getElementById('prefixInput').value;
+                        const finalName = prefix + originalName.split('.')[0] + ".png";
+                        const dataUrl = canvas.toDataURL('image/png');
+
+                        const id = Date.now() + Math.random();
+                        convertedImages.push({ id, name: finalName, data: dataUrl.split(',')[1] });
+                        
+                        addCardToGallery(dataUrl, finalName, id, width, height);
+                        resolve();
+                    };
+                    img.src = e.target.result;
+                };
+                reader.readAsDataURL(blob);
+            });
+        }
+
+        function addCardToGallery(url, name, id, w, h) {
+            const div = document.createElement('div');
+            div.className = 'image-card';
+            div.innerHTML = `
+                <button class="delete-card" onclick="deleteImage(${id}, this.parentElement)">✕</button>
+                <img src="${url}">
+                <p style="font-size:10px; margin:5px 0; color:gray;">${w}x${h} px</p>
+                <p style="font-size:11px; margin:5px 0; word-break:break-all; font-weight:bold;">${name}</p>
+                <div class="status-badge">✓ המרה הושלמה</div>
+                <a href="${url}" download="${name}" class="btn btn-success" style="padding:5px; font-size:12px; text-decoration:none; display:block; margin-top:10px;">הורד יחיד</a>
+            `;
+            gallery.appendChild(div);
+        }
+
+        function deleteImage(id, element) {
+            element.remove();
+            convertedImages = convertedImages.filter(img => img.id !== id);
+            actionBtns.style.display = convertedImages.length ? 'flex' : 'none';
+        }
+
+        function clearAll() {
+            gallery.innerHTML = '';
+            convertedImages = [];
+            actionBtns.style.display = 'none';
+        }
+
+        async function downloadAll() {
+            const zip = new JSZip();
+            convertedImages.forEach(img => zip.file(img.name, img.data, {base64: true}));
+            const content = await zip.generateAsync({type:"blob"});
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(content);
+            link.download = "my_images.zip";
+            link.click();
+        }
+    </script>
+</body>
+</html>
